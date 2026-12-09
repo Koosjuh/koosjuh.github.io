@@ -24,8 +24,6 @@ menu:
     weight: 20
 ---
 
-# Defender Decoded: Virtual machines and virtual machine scale sets should have encryption at host enabled
-
 ## My Azure disks are already encrypted. Why am I getting this recommendation?
 
 ---
@@ -79,7 +77,7 @@ If your organization needs control over the encryption keys, you can configure c
 
 The guest is the operating system installed inside the virtual machine, such as Windows Server or Linux. Guest encryption means that the operating system encrypts the disk volume itself, using BitLocker on Windows or dm-crypt on Linux. When an application writes data to an encrypted volume, the guest encrypts that data before it leaves the VM. When the application reads it back, the guest decrypts it.
 
-This is why the infographic shows encryption starting at the guest OS for ADE, at the compute host for Encryption at host, and at Azure Storage for SSE alone. With guest encryption, encrypted volume data stays encrypted when stored in disk caches and passed to the underlying storage infrastructure. It does not mean that VM memory is encrypted or that an attacker with access to an unlocked, running guest cannot read its data.
+This is why the infographic (see below) shows encryption starting at the guest OS for ADE, at the compute host for Encryption at host, and at Azure Storage for SSE alone. With guest encryption, encrypted volume data stays encrypted when stored in disk caches and passed to the underlying storage infrastructure. It does not mean that VM memory is encrypted or that an attacker with access to an unlocked, running guest cannot read its data.
 
 ADE is Azure's managed implementation of guest disk encryption. Independently configured BitLocker or dm-crypt is also guest encryption, but it does not by itself establish that Azure Disk Encryption or Encryption at host is enabled.
 
