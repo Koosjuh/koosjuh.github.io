@@ -37,7 +37,7 @@ Azure managed disks are already encrypted at rest. Encryption at host extends pr
 
 Use Query 2 to retrieve the Defender for Cloud assessments and compare them with the resource configuration. SSE with PMK or CMK alone does not satisfy these recommendations.
 
-**My recommendation:** Enable Encryption at host on new, supported standard VMs. For existing VMs, check compatibility and plan for downtime or replacement. If a VM uses or has previously used ADE, follow the migration guidance instead. ADE retires on **15 September 2028**.
+**My recommendation:** Enable Encryption at host on new, supported standard VMs. For existing VMs, check compatibility and plan for downtime or replacement. If a VM uses or has previously used ADE, follow the [migration guidance](#azure-disk-encryption-is-being-retired) instead.
 
 ## My Azure disks are already encrypted. Why am I getting this recommendation?
 
@@ -61,7 +61,7 @@ The host-specific recommendation checks whether Encryption at host is enabled. T
 
 ADE must cover the required disks to satisfy the Windows and Linux recommendations.
 
-The Windows and Linux assessments depend on Azure Machine Configuration. If an assessment is missing, verify that the assessment prerequisites are in place before concluding that the VM is compliant.
+The Windows and Linux assessments depend on Azure Machine Configuration.
 
 Microsoft documentation: [Managed disk encryption options](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-overview), [Compute recommendations](https://learn.microsoft.com/en-us/azure/defender-for-cloud/recommendations-reference-compute) and [Machine Configuration prerequisites](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/overview/02-setup-prerequisites).
 
@@ -95,11 +95,11 @@ On Windows, ADE activates native BitLocker encryption. Encryption at host does n
 | Azure Disk Encryption (Windows) | Yes | No |
 | Manually enabled BitLocker | Yes | No |
 
-The table shows what each configuration achieves on its own. Manually configured BitLocker or dm-crypt does not establish that ADE or Encryption at host is enabled.
+Manually configured BitLocker and dm-crypt are separate from Azure-managed encryption features.
 
 ADE and Encryption at host cannot be combined as supported Azure encryption features on the same VM.
 
-**I would not introduce ADE solely to resolve the MDE BitLocker recommendation**, given its approaching retirement in September 2028.
+**I would not introduce ADE solely to resolve the MDE BitLocker recommendation**, given its approaching retirement.
 
 Microsoft documentation: [Azure Disk Encryption for Windows VMs](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disk-encryption-overview) and [Encryption at host restrictions](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli).
 
@@ -132,9 +132,9 @@ The infographic follows a disk write from the guest to the host and Azure Storag
 | Encryption inside the guest | No | No | Yes |
 | Guest CPU used for encryption | No | No | Yes |
 
-* Azure VM series from v5 onward already provide at-rest encryption for temporary and ephemeral OS disks. Some VM sizes have no temporary disk. Neither fact proves that Encryption at host is enabled.
+* Azure VM series from v5 onward already provide at-rest encryption for temporary and ephemeral OS disks. Some VM sizes have no temporary disk.
 
-The absence of host encryption does not prove that the underlying Azure network is unsecured. It means the host encryption feature is not protecting the disk payload before it reaches storage.
+Without host encryption, the disk payload lacks this particular layer of protection before it reaches storage.
 
 ## What is the actual security risk?
 
@@ -149,7 +149,7 @@ The risk differs per workload:
 | Older SQL Server VM with local temporary storage, disk caching and sensitive data | More potentially exposed storage locations, depending on the configuration. |
 | Newer stateless web server without a temporary disk or disk caching | Fewer potentially exposed storage locations, but the host-to-storage disk data path still matters. |
 
-Both can trigger the same recommendation. That does not mean they have the same exposure, or that either has been compromised. Check the VM size, disk types, cache settings, data sensitivity and existing controls before prioritizing the finding.
+Both can trigger the same recommendation despite different levels of exposure. Check the VM size, disk types, cache settings, data sensitivity and existing controls before prioritizing the finding.
 
 If the threat is unauthorized disk access through Azure management operations, review access to disk attachment, snapshots, exports and encryption keys separately.
 
@@ -267,7 +267,7 @@ The query uses `tobool()`. Boolean results can be displayed as `true` or `1`, an
 
 Microsoft documentation: [Kusto Boolean data type](https://learn.microsoft.com/en-us/kusto/query/scalar-data-types/bool) and [tobool()](https://learn.microsoft.com/en-us/kusto/query/tobool-function).
 
-The `OSCache` and `DataDisks` columns help identify local caching. `ReadOnly` or `ReadWrite` indicates caching; `None` for the OS disk does not rule out data-disk caching or temporary storage. Review the VM SKU for local temporary disk availability.
+`ReadOnly` or `ReadWrite` indicates disk caching. Check `OSCache`, each data disk in `DataDisks` and temporary storage availability for the VM SKU.
 
 To focus on affected VMs, append:
 
@@ -303,7 +303,7 @@ SecurityResources
 | order by AssessmentStatus asc
 ```
 
-Compare the assessment with the resource configuration. A missing result is not proof of compliance; check the assessment scope and prerequisites. If the host-specific finding is surfaced only through Azure Policy, use Queries 1 and 3 to verify the resource configuration directly.
+Compare assessments with Queries 1 and 3. If an assessment is missing, verify its scope and prerequisites, including Azure Machine Configuration for the Windows and Linux assessments. Some host-specific findings may only be surfaced through Azure Policy.
 
 #### Query 3: Check virtual machine scale set models
 
@@ -334,7 +334,7 @@ Resources
 | order by EncryptionStatus asc, ScaleSetName asc
 ```
 
-This evaluates the scale set model, not the encryption status of every instance. For Flexible orchestration, check the individual VMs with Query 1. For Uniform orchestration, use Azure CLI to inspect the individual VMSS instances:
+This evaluates the scale set model. For Flexible orchestration, check individual VMs with Query 1. For Uniform orchestration, inspect individual instances with Azure CLI:
 
 ```bash
 az vmss list-instances --subscription "<subscription-id>" \
@@ -343,11 +343,9 @@ az vmss list-instances --subscription "<subscription-id>" \
   --output json
 ```
 
-A true instance setting is the expected configuration. If the property is missing, retrieve that instance directly and verify the Compute API response. `LatestModel` tells you whether the current scale set model has been applied; it does not independently prove host encryption is active.
+`LatestModel` indicates whether the current scale set model has been applied. To verify host encryption on existing instances, check that `HostEncryption` is true and the required update and deallocation/reallocation or replacement took place. If the instance setting is missing, retrieve the instance directly through the Compute API.
 
 Microsoft documentation: [Azure CLI VMSS instance listing](https://learn.microsoft.com/en-us/cli/azure/vmss#az-vmss-list-instances).
-
-A model update alone does not prove existing instances are encrypted. Confirm that the required instance update and deallocation/reallocation or replacement have taken place.
 
 #### Query 4: Validate managed disk encryption and ADE metadata
 
@@ -402,15 +400,9 @@ The query returns one row per managed disk, including disks without ADE metadata
 | `ManagedBy` | Resource ID of the associated VM, when reported. It can be blank for unattached disks. |
 | `id` | Full Azure resource ID of the managed disk. |
 
-Boolean columns may be displayed as `1` or `0` instead of `true` or `false`. ADE version `1.1` is the newer ADE implementation, not a replacement for ADE. Both versions are affected by the September 2028 retirement.
-
-A secret or KEK reference does not prove that the key is accessible or that the volume is currently encrypted. An enabled flag can reflect active or leftover ADE metadata; a disabled or missing flag does not rule out previous ADE use.
-
-Removing an ADE extension without first decrypting the disks leaves the disks encrypted. Conversely, properly disabling ADE can clear the enabled flag while the VM remains ineligible for direct host encryption because of its ADE history.
+Query 4 reports current or residual ADE metadata, not actual volume encryption or key accessibility. Removing the ADE extension without decrypting leaves the disks encrypted; disabling ADE properly can clear the enabled flag without restoring eligibility for Encryption at host.
 
 Disks previously encrypted with ADE retain a Unified Data Encryption (UDE) flag even after decryption. Snapshots and disks created with the standard Copy method retain this flag, which is why disabling ADE alone does not make the disk compatible with Encryption at host. Microsoft's [migration guidance](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-migrate) describes how to create new disks without inheriting this metadata.
-
-Check the ADE extension, actual volume encryption state and deployment/change history before deciding whether a VM is eligible. Query 4 provides evidence of current or leftover metadata, not a lifetime audit log.
 
 ##### Checking for previous ADE use
 
@@ -423,7 +415,7 @@ The UDE flag is not documented as a directly queryable property in the managed d
     or ADEKEKPresent == true
 ```
 
-Alternatively, check whether a disk was marked ADE-enabled in Azure Resource Graph change history:
+Also check whether a disk was marked ADE-enabled in Azure Resource Graph change history:
 
 ```kusto
 resourcechanges
@@ -441,7 +433,7 @@ resourcechanges
 | order by ChangeTime desc
 ```
 
-`PreviousADE` and `NewADE` show the recorded ADE setting before and after the change. This query only covers the last 14 days and changes recorded for this specific property. Neither query confirms that guest encryption completed or that the UDE flag is absent. An empty result does not establish a clean ADE history.
+`PreviousADE` and `NewADE` show the setting before and after a recorded change. Resource Graph only retains 14 days of history. Neither the residual metadata filter nor the change history query can establish that a disk has never used ADE.
 
 Microsoft documentation: [Resource Graph change history](https://learn.microsoft.com/en-us/azure/governance/resource-graph/changes/get-resource-changes) and [Resource Graph overview](https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview).
 
@@ -452,7 +444,7 @@ az vm encryption show --subscription "<subscription-id>" \
   --resource-group "<resource-group>" --name "<vm-name>"
 ```
 
-If the resource metadata and extension status disagree, verify the volumes inside the guest. On Windows, use `Get-BitLockerVolume` to inspect protection and encryption status. On Linux, use `lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS` to identify encrypted devices and `cryptsetup status <mapping>` for the active mapping. These guest checks establish the volume's encryption state, not whether Azure ADE originally configured it.
+Before deciding whether a VM is eligible, check its deployment history, ADE extension and actual guest encryption status. On Windows, use `Get-BitLockerVolume`. On Linux, use `lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS` and `cryptsetup status <mapping>`. To identify ADE specifically, use the Azure metadata and extension status.
 
 Microsoft documentation: [Resource Graph Explorer](https://learn.microsoft.com/en-us/azure/governance/resource-graph/first-query-portal), [Defender for Cloud Resource Graph queries](https://learn.microsoft.com/en-us/azure/defender-for-cloud/resource-graph-samples), [Disk REST API](https://learn.microsoft.com/en-us/rest/api/compute/disks/get#encryptionsettingscollection) and [ADE Key Vault and KEK configuration](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disk-encryption-key-vault).
 
@@ -462,7 +454,7 @@ ADE retires on **15 September 2028**. Microsoft warns that ADE-enabled workloads
 
 This is an availability and recovery risk, not just a security finding. I would prioritize migrating existing ADE workloads over enabling host encryption on lower-risk VMs, and would not deploy ADE today simply to satisfy the Windows or Linux recommendation.
 
-Migration requires creating new compatible disks and VMs. In-place conversion is not supported, even if ADE was previously disabled. Linux VMs with ADE-encrypted OS disks have a separate migration path because ADE does not support decrypting them in place.
+Migration requires new compatible disks and VMs. Linux VMs with ADE-encrypted OS disks have a separate migration path because ADE does not support decrypting them in place.
 
 Include ADE-dependent backups, recovery tests and encryption keys in the migration plan. Removing the extension or deleting Key Vault keys is not migration.
 
@@ -478,7 +470,7 @@ What needs to be accounted for depends on the environment:
 | --- | --- |
 | Subscription prerequisites | Register the `Microsoft.Compute/EncryptionAtHost` feature and confirm its registration before use. Verify permissions to update, stop and start the resource. |
 | VM size and region | Check `EncryptionAtHostSupported` for the specific VM SKU, region and subscription. An incompatible size may require resizing. |
-| Previous ADE use | Check Query 4 and historical evidence. Direct enablement is unsupported even after ADE has been disabled. |
+| Previous ADE use | Check Query 4 and historical evidence. Follow the ADE migration guidance if applicable. |
 | Disk compatibility | Ultra Disk and Premium SSD v2 with 512e sectors created before 13 May 2023 need a new disk created from a snapshot. |
 | Service availability | Deallocation interrupts the workload. Check redundancy, dependencies and the maintenance window. |
 | Temporary disks | Data may be lost during deallocation. |
