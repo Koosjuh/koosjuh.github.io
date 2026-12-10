@@ -14,7 +14,7 @@ tags:
   - "Encryption at Host"
   - "Azure Disk Encryption"
   - "KQL"
-draft: true
+draft: false
 toc: true
 menu:
   sidebar:
