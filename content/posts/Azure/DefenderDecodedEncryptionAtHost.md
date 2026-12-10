@@ -51,13 +51,19 @@ The answer depends on where Azure encrypts the data and what that encryption pro
 
 ## Understanding the recommendation
 
-The host-specific Azure Policy checks the VM or scale set configuration for Encryption at host. It does not accept ADE as an alternative. The two Windows and Linux recommendations accept either Encryption at host or ADE configured for the required volumes. Microsoft rates both OS-specific recommendations High.
+The host-specific recommendation checks whether Encryption at host is enabled. The Windows and Linux recommendations accept either Encryption at host or Azure Disk Encryption (ADE).
 
-The host-specific policy supports Audit, Deny and Disabled. The OS-specific checks rely on Azure Machine Configuration, including its extension and managed identity on Azure VMs. Check the policy assignment, assessment scope and prerequisites before interpreting a missing result as compliance. If deploying the prerequisites, check the impact of adding a system-assigned identity to a VM that already uses a user-assigned identity.
+| Recommendation | Encryption at host | ADE |
+| --- | --- | --- |
+| Virtual machines and virtual machine scale sets should have encryption at host enabled | Satisfies | Does not satisfy |
+| Windows virtual machines should enable Azure Disk Encryption or EncryptionAtHost | Satisfies | Satisfies |
+| Linux virtual machines should enable Azure Disk Encryption or EncryptionAtHost | Satisfies | Satisfies |
 
-These findings are related, but they are not interchangeable. A VM protected by ADE can satisfy an OS-specific check and still fail the host-specific policy.
+ADE must cover the required disks to satisfy the Windows and Linux recommendations.
 
-Microsoft documentation: [Compute recommendations](https://learn.microsoft.com/en-us/azure/defender-for-cloud/recommendations-reference-compute), [Azure Policy built-in definitions](https://learn.microsoft.com/en-us/azure/governance/policy/samples/built-in-policies) and [Machine Configuration prerequisites](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/overview/02-setup-prerequisites).
+The Windows and Linux assessments depend on Azure Machine Configuration. If an assessment is missing, verify that the assessment prerequisites are in place before concluding that the VM is compliant.
+
+Microsoft documentation: [Managed disk encryption options](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-overview), [Compute recommendations](https://learn.microsoft.com/en-us/azure/defender-for-cloud/recommendations-reference-compute) and [Machine Configuration prerequisites](https://learn.microsoft.com/en-us/azure/governance/machine-configuration/overview/02-setup-prerequisites).
 
 ## Understanding Azure VM encryption
 
@@ -77,9 +83,23 @@ Key management determines who controls the keys. Encryption at host determines w
 
 The guest is the operating system installed inside the VM. Guest encryption encrypts volumes inside Windows or Linux, before disk writes leave the VM. Reads are decrypted inside the guest.
 
-ADE is Azure's managed implementation of guest encryption. It uses BitLocker on Windows or dm-crypt on Linux and integrates with Azure Key Vault for encryption secrets and optional key encryption keys (KEKs). It consumes guest CPU resources.
+ADE uses BitLocker on Windows and dm-crypt on Linux to encrypt volumes inside the guest operating system. Azure Key Vault manages the associated encryption secrets and optional key encryption keys (KEKs). This uses guest CPU resources.
 
-Manually configured BitLocker or dm-crypt is also guest encryption, but does not establish that ADE or Encryption at host is enabled.
+On Windows, ADE activates native BitLocker encryption. Encryption at host does not. Consequently, an Azure VM can satisfy the Defender for Cloud host encryption recommendation while still being flagged for inactive BitLocker by Defender for Endpoint.
+
+| Encryption configuration | Activates BitLocker | Resolves host encryption finding |
+| --- | --- | --- |
+| SSE with PMK | No | No |
+| SSE with CMK | No | No |
+| Encryption at host | No | Yes |
+| Azure Disk Encryption (Windows) | Yes | No |
+| Manually enabled BitLocker | Yes | No |
+
+The table shows what each configuration achieves on its own. Manually configured BitLocker or dm-crypt does not establish that ADE or Encryption at host is enabled.
+
+**I would not introduce ADE solely to resolve the MDE BitLocker recommendation**, given its approaching retirement in September 2028.
+
+Microsoft documentation: [Azure Disk Encryption for Windows VMs](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disk-encryption-overview).
 
 ### Encryption at host
 
@@ -127,7 +147,7 @@ The risk differs per workload:
 | Older SQL Server VM with local temporary storage, disk caching and sensitive data | More potentially exposed storage locations, depending on the configuration. |
 | Newer stateless web server without a temporary disk or disk caching | Fewer potentially exposed storage locations, but the host-to-storage disk data path still matters. |
 
-Both can fail the same policy. That does not mean they have the same exposure, or that either has been compromised. Check the VM size, disk types, cache settings, data sensitivity and existing controls before prioritizing the finding.
+Both can trigger the same recommendation. That does not mean they have the same exposure, or that either has been compromised. Check the VM size, disk types, cache settings, data sensitivity and existing controls before prioritizing the finding.
 
 If the threat is unauthorized disk access through Azure management operations, review access to disk attachment, snapshots, exports and encryption keys separately.
 
@@ -143,7 +163,7 @@ For new supported standard VMs, I see little reason not to enable it. For existi
 | Confidential computing requirements | Evaluate the confidential disk encryption coverage and use host encryption where needed. |
 | Lower incremental security benefit | Prioritize higher-risk workloads first based on storage configuration and data sensitivity. |
 
-SSE, CMK, Trusted Launch and concerns about guest CPU overhead are not reasons on their own to skip host encryption. Lower risk can justify a lower remediation priority, but it does not make the host-specific policy compliant.
+SSE, CMK, Trusted Launch and concerns about guest CPU overhead are not reasons on their own to skip host encryption. Lower risk can justify a lower remediation priority, but it does not resolve the host-specific finding.
 
 ## How do we verify the configuration?
 
@@ -277,7 +297,7 @@ SecurityResources
 | order by AssessmentStatus asc
 ```
 
-Compare the assessment with the resource configuration. A missing result is not proof of compliance; check policy assignment, scope and assessment prerequisites. Azure Policy compliance can also be checked separately if the host-specific policy is not surfaced as a Defender for Cloud assessment.
+Compare the assessment with the resource configuration. A missing result is not proof of compliance; check the assessment scope and prerequisites. If the host-specific finding is surfaced only through Azure Policy, use Queries 1 and 3 to verify the resource configuration directly.
 
 #### Query 3: Check virtual machine scale set models
 
