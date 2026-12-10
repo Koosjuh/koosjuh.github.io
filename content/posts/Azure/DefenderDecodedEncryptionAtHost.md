@@ -37,7 +37,7 @@ Azure managed disks are already encrypted at rest. Encryption at host extends pr
 
 Use Query 2 to retrieve the Defender for Cloud assessments and compare them with the resource configuration. SSE with PMK or CMK alone does not satisfy these recommendations.
 
-**My recommendation:** Enable Encryption at host on new, supported standard VMs. For existing VMs, check compatibility and plan for deallocation. If a VM uses or has previously used ADE, follow the migration guidance instead. ADE retires on **15 September 2028**.
+**My recommendation:** Enable Encryption at host on new, supported standard VMs. For existing VMs, check compatibility and plan for downtime or replacement. If a VM uses or has previously used ADE, follow the migration guidance instead. ADE retires on **15 September 2028**.
 
 ## My Azure disks are already encrypted. Why am I getting this recommendation?
 
@@ -97,9 +97,11 @@ On Windows, ADE activates native BitLocker encryption. Encryption at host does n
 
 The table shows what each configuration achieves on its own. Manually configured BitLocker or dm-crypt does not establish that ADE or Encryption at host is enabled.
 
+ADE and Encryption at host cannot be combined as supported Azure encryption features on the same VM.
+
 **I would not introduce ADE solely to resolve the MDE BitLocker recommendation**, given its approaching retirement in September 2028.
 
-Microsoft documentation: [Azure Disk Encryption for Windows VMs](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disk-encryption-overview).
+Microsoft documentation: [Azure Disk Encryption for Windows VMs](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disk-encryption-overview) and [Encryption at host restrictions](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli).
 
 ### Encryption at host
 
@@ -345,7 +347,7 @@ A true instance setting is the expected configuration. If the property is missin
 
 Microsoft documentation: [Azure CLI VMSS instance listing](https://learn.microsoft.com/en-us/cli/azure/vmss#az-vmss-list-instances).
 
-A model update alone does not prove existing instances are encrypted. Confirm that the required instance update and deallocation/reallocation have taken place.
+A model update alone does not prove existing instances are encrypted. Confirm that the required instance update and deallocation/reallocation or replacement have taken place.
 
 #### Query 4: Validate managed disk encryption and ADE metadata
 
@@ -406,7 +408,42 @@ A secret or KEK reference does not prove that the key is accessible or that the 
 
 Removing an ADE extension without first decrypting the disks leaves the disks encrypted. Conversely, properly disabling ADE can clear the enabled flag while the VM remains ineligible for direct host encryption because of its ADE history.
 
+Disks previously encrypted with ADE retain a Unified Data Encryption (UDE) flag even after decryption. Snapshots and disks created with the standard Copy method retain this flag, which is why disabling ADE alone does not make the disk compatible with Encryption at host. Microsoft's [migration guidance](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-migrate) describes how to create new disks without inheriting this metadata.
+
 Check the ADE extension, actual volume encryption state and deployment/change history before deciding whether a VM is eligible. Query 4 provides evidence of current or leftover metadata, not a lifetime audit log.
+
+##### Checking for previous ADE use
+
+The UDE flag is not documented as a directly queryable property in the managed disk API. To identify possible residual ADE metadata, append this filter to Query 4:
+
+```kusto
+| where ADEStatus != "Enabled"
+| where ADEVersion in ("1.0", "1.1")
+    or ADESecretPresent == true
+    or ADEKEKPresent == true
+```
+
+Alternatively, check whether a disk was marked ADE-enabled in Azure Resource Graph change history:
+
+```kusto
+resourcechanges
+| where tostring(properties.targetResourceType) =~ "microsoft.compute/disks"
+| extend
+    ChangeTime = todatetime(properties.changeAttributes.timestamp),
+    DiskId = tostring(properties.targetResourceId),
+    ADEChange = properties.changes["properties.encryptionSettingsCollection.enabled"]
+| where ChangeTime > ago(14d)
+| extend
+    PreviousADE = tostring(ADEChange.previousValue),
+    NewADE = tostring(ADEChange.newValue)
+| where PreviousADE in~ ("true", "1") or NewADE in~ ("true", "1")
+| project ChangeTime, DiskId, PreviousADE, NewADE
+| order by ChangeTime desc
+```
+
+`PreviousADE` and `NewADE` show the recorded ADE setting before and after the change. This query only covers the last 14 days and changes recorded for this specific property. Neither query confirms that guest encryption completed or that the UDE flag is absent. An empty result does not establish a clean ADE history.
+
+Microsoft documentation: [Resource Graph change history](https://learn.microsoft.com/en-us/azure/governance/resource-graph/changes/get-resource-changes) and [Resource Graph overview](https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview).
 
 For an individual VM, check the reported ADE status via Azure CLI:
 
@@ -433,7 +470,7 @@ Microsoft documentation: [ADE retirement and migration guidance](https://learn.m
 
 ## What is the impact of enabling Encryption at host?
 
-For a supported existing VM without ADE history, the change consists of deallocating the VM, setting `securityProfile.encryptionAtHost` to `true` and starting it again. A guest reboot is not enough. For VMs or scale sets with ADE history, use the migration process instead.
+For a supported existing VM with a persistent OS disk and without ADE history, the change consists of deallocating the VM, setting `securityProfile.encryptionAtHost` to `true` and starting it again. A guest reboot is not enough. For VMs or scale sets with ADE history, use the migration process instead.
 
 What needs to be accounted for depends on the environment:
 
@@ -444,17 +481,20 @@ What needs to be accounted for depends on the environment:
 | Previous ADE use | Check Query 4 and historical evidence. Direct enablement is unsupported even after ADE has been disabled. |
 | Disk compatibility | Ultra Disk and Premium SSD v2 with 512e sectors created before 13 May 2023 need a new disk created from a snapshot. |
 | Service availability | Deallocation interrupts the workload. Check redundancy, dependencies and the maintenance window. |
-| Temporary and ephemeral disks | Deallocation can erase temporary disk data. Assess ephemeral OS disk lifecycle and replacement or reimage requirements separately. |
+| Temporary disks | Data may be lost during deallocation. |
+| Ephemeral OS disks | The standard stop-deallocate-start procedure is unsupported. Assess replacement or reprovisioning instead. |
 | Azure capacity and networking | The VM may fail to reallocate. Check capacity, placement, dynamic IPs, DNS and connectivity. |
 | Backups and recovery | Confirm the workload can be recovered, including its data and dependent services. |
 | Key management | Retain PMK unless CMK is required. With CMK, verify the DES, key availability and access. |
-| Scale sets | Update the model and arrange the instance rollout for the orchestration mode. Existing instances need deallocation and reallocation after the appropriate model update, or replacement. Maintain sufficient healthy capacity. |
+| Scale sets | Update the model and arrange the instance rollout for the orchestration mode. Existing instances with persistent OS disks need deallocation and reallocation after the appropriate model update, or replacement. For ephemeral OS disks, plan replacement or reprovisioning. Maintain sufficient healthy capacity. |
+
+This is particularly relevant to Azure Virtual Desktop and stateless VMSS workloads using ephemeral OS disks.
 
 For a server running several business-critical services, the important question is not whether the setting is easy to change. It is whether those services can tolerate the VM being unavailable and whether we can recover if reallocation fails.
 
 After the change, verify host encryption in the VM or instance resource model, confirm that application and network services work, and recheck the assessment after it refreshes. If deployment templates manage the VM, update the source configuration as well. If the change fails after deallocation, the VM can remain offline; disabling host encryption again also requires deallocation and does not guarantee capacity for a restart.
 
-Microsoft documentation: [Encryption at host prerequisites and supported sizes](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli), [Azure allocation failures](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/allocation-failure), [Scale set upgrades](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-upgrade-scale-set) and [Azure managed disk overview](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview).
+Microsoft documentation: [Encryption at host prerequisites and supported sizes](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disks-enable-host-based-encryption-cli), [Azure allocation failures](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/allocation-failure), [Scale set upgrades](https://learn.microsoft.com/en-us/azure/virtual-machine-scale-sets/virtual-machine-scale-sets-upgrade-scale-set) and [Azure managed disk overview](https://learn.microsoft.com/en-us/azure/virtual-machines/managed-disks-overview) and [Ephemeral OS disk limitations](https://learn.microsoft.com/en-us/azure/virtual-machines/ephemeral-os-disks).
 
 ## Conclusion
 
