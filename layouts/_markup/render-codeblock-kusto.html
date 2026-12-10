@@ -1,0 +1,29 @@
+{{- /* Kusto code fences use the existing Toha/highlight.js colours.
+     Tokenize before escaping so code remains copyable and is never executed. */ -}}
+{{- $pattern := `(?s)//[^\r\n]*|@"([^"]|"")*"|@'([^']|'')*'|"(\\.|[^"\\])*"|'(\\.|[^'\\])*'|[A-Za-z_][A-Za-z0-9_]*(-(away|rename|keep|reorder|expand|apply|distinct|merge))?|[0-9]+(\.[0-9]+)?(ms|s|m|h|d|tick)?\b|==|!=|=~|!~|<=|>=|.` -}}
+{{- $keywords := slice "let" "where" "extend" "project" "project-away" "project-rename" "project-keep" "project-reorder" "summarize" "by" "order" "sort" "asc" "desc" "take" "limit" "top" "distinct" "join" "union" "on" "kind" "mv-expand" "mv-apply" "parse" "evaluate" "render" "as" "and" "or" "not" "in" "contains" "startswith" "endswith" "has" "between" "search" "lookup" "serialize" "print" "datatable" -}}
+{{- $tokens := findRE $pattern .Inner -}}
+<div class="highlight"><pre><code class="hljs language-kusto no-highlight nohighlight" data-lang="kusto">{{- range $index, $token := $tokens -}}
+  {{- $kind := "" -}}
+  {{- $lower := lower $token -}}
+  {{- if hasPrefix $token "//" -}}
+    {{- $kind = "hljs-comment" -}}
+  {{- else if or (hasPrefix $token "\"") (hasPrefix $token "'") (hasPrefix $token "@\"") (hasPrefix $token "@'") -}}
+    {{- $kind = "hljs-string" -}}
+  {{- else if in (slice "true" "false" "null") $lower -}}
+    {{- $kind = "hljs-literal" -}}
+  {{- else if in $keywords $lower -}}
+    {{- $kind = "hljs-keyword" -}}
+  {{- else if findRE "^[0-9]" $token -}}
+    {{- $kind = "hljs-number" -}}
+  {{- else if and (findRE "^[A-Za-z_]" $token) (lt (add $index 1) (len $tokens)) -}}
+    {{- if eq (index $tokens (add $index 1)) "(" -}}
+      {{- $kind = "hljs-built_in" -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $kind -}}
+    {{- printf "<span class=\"%s\">%s</span>" $kind (htmlEscape $token) | safeHTML -}}
+  {{- else -}}
+    {{- $token | htmlEscape | safeHTML -}}
+  {{- end -}}
+{{- end -}}</code></pre></div>
