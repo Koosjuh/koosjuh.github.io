@@ -255,11 +255,15 @@ Resources
 | order by EncryptionStatus asc, VMName asc
 ```
 
-| EncryptionAtHost | Interpretation |
-| --- | --- |
-| true | Enabled in the VM resource model. |
-| false | Explicitly disabled. |
-| null / blank | Not configured or unavailable in the returned model. Confirm via the Compute API if unexpected; the documented default is disabled. |
+The query uses `tobool()`. Boolean results can be displayed as `true` or `1`, and `false` or `0`. A null value may appear blank. The same applies to other Boolean columns in these queries.
+
+| EncryptionAtHost | EncryptionStatus | Interpretation |
+| --- | --- | --- |
+| `true` / `1` | Enabled | Encryption at host is enabled. |
+| `false` / `0` | Disabled | Encryption at host is explicitly disabled. |
+| `null` / blank | Not configured | The property is absent or unavailable. Confirm via the Compute API if unexpected; the documented default is disabled. |
+
+Microsoft documentation: [Kusto Boolean data type](https://learn.microsoft.com/en-us/kusto/query/scalar-data-types/bool) and [tobool()](https://learn.microsoft.com/en-us/kusto/query/tobool-function).
 
 The `OSCache` and `DataDisks` columns help identify local caching. `ReadOnly` or `ReadWrite` indicates caching; `None` for the OS disk does not rule out data-disk caching or temporary storage. Review the VM SKU for local temporary disk availability.
 
