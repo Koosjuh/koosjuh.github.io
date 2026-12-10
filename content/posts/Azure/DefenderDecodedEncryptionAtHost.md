@@ -356,38 +356,53 @@ Resources
     ADEEnabled = tobool(properties.encryptionSettingsCollection.enabled),
     ADEVersion = tostring(properties.encryptionSettingsCollection.encryptionSettingsVersion),
     ADESettings = properties.encryptionSettingsCollection.encryptionSettings
-| extend ADEVolumeCount = coalesce(array_length(ADESettings), 0)
-| mv-expand ADEVolume = iff(ADEVolumeCount == 0, dynamic([null]), ADESettings) limit 2000
+| mv-expand ADESetting = iff(
+    coalesce(array_length(ADESettings), 0) == 0,
+    dynamic([null]),
+    ADESettings
+) limit 2000
 | summarize
-    ADESecretRefCount = countif(isnotempty(tostring(ADEVolume.diskEncryptionKey.secretUrl))),
-    ADEKEKRefCount = countif(isnotempty(tostring(ADEVolume.keyEncryptionKey.keyUrl)))
+    SecretReferences = countif(isnotempty(tostring(ADESetting.diskEncryptionKey.secretUrl))),
+    KEKReferences = countif(isnotempty(tostring(ADESetting.keyEncryptionKey.keyUrl)))
     by DiskName = name,
        subscriptionId,
        resourceGroup,
        location,
-       DiskType = tostring(sku.name),
-       EncryptionType = tostring(properties.encryption.type),
-       DiskEncryptionSetId = tostring(properties.encryption.diskEncryptionSetId),
        ADEEnabled,
        ADEVersion,
-       ADEVolumeCount,
+       EncryptionType = tostring(properties.encryption.type),
        ManagedBy = managedBy,
        id
 | extend
-    ADESecretPresent = ADESecretRefCount > 0,
-    ADEKEKPresent = ADEKEKRefCount > 0
-| project-away ADESecretRefCount, ADEKEKRefCount
-| order by DiskName asc
+    ADEStatus = case(
+        ADEEnabled == true, "Enabled",
+        ADEEnabled == false, "Disabled",
+        "Not configured"
+    ),
+    ADESecretPresent = SecretReferences > 0,
+    ADEKEKPresent = KEKReferences > 0
+| project-away SecretReferences, KEKReferences
+| order by ADEStatus asc, DiskName asc
 ```
 
-`EncryptionType` and the DES reference identify the managed-disk key configuration. A missing value does not mean SSE is disabled. `ManagedBy` helps identify the associated VM.
+The query returns one row per managed disk, including disks without ADE metadata. It checks for secret and KEK references across the encryption settings without returning their actual URLs or secret values.
 
-`ADEEnabled` is separate from SSE. The query also checks whether any ADE volume entry contains a Key Vault secret or KEK reference, without displaying the actual URLs. The ADE version identifies the ADE metadata format: `1.0` is the legacy Microsoft Entra application-based configuration; `1.1` is the newer configuration.
-
-| ADEEnabled | Interpretation |
+| Column | What it tells you |
 | --- | --- |
-| true | Active or leftover ADE metadata. Verify the encryption status inside the guest. |
-| false or null | ADE is not marked enabled in the disk metadata. This does not prove ADE was never used. |
+| `DiskName` | Name of the managed disk. |
+| `subscriptionId`, `resourceGroup`, `location` | Subscription, resource group and Azure region of the disk. |
+| `ADEStatus` | Enabled, Disabled or Not configured, based on the ADE metadata. |
+| `ADEEnabled` | `1` / `true`: marked enabled. `0` / `false`: explicitly disabled. Blank / null: the property is missing or unavailable. |
+| `ADEVersion` | `1.0`: legacy ADE using a Microsoft Entra application. `1.1`: newer ADE configuration without the legacy application requirement. Blank: no version reported. |
+| `ADESecretPresent` | Whether at least one ADE encryption setting references a Key Vault secret. On Windows this refers to the BitLocker external encryption key (BEK), or its wrapped form; on Linux it refers to the dm-crypt unlock material. |
+| `ADEKEKPresent` | Whether at least one ADE encryption setting references an optional key encryption key (KEK) used to wrap the encryption secret. A missing KEK is not a misconfiguration by itself. |
+| `EncryptionType` | Managed-disk encryption at rest: PMK, CMK or double encryption. This is separate from ADE. A missing value does not mean SSE is disabled. |
+| `ManagedBy` | Resource ID of the associated VM, when reported. It can be blank for unattached disks. |
+| `id` | Full Azure resource ID of the managed disk. |
+
+Boolean columns may be displayed as `1` or `0` instead of `true` or `false`. ADE version `1.1` is the newer ADE implementation, not a replacement for ADE. Both versions are affected by the September 2028 retirement.
+
+A secret or KEK reference does not prove that the key is accessible or that the volume is currently encrypted. An enabled flag can reflect active or leftover ADE metadata; a disabled or missing flag does not rule out previous ADE use.
 
 Removing an ADE extension without first decrypting the disks leaves the disks encrypted. Conversely, properly disabling ADE can clear the enabled flag while the VM remains ineligible for direct host encryption because of its ADE history.
 
@@ -402,7 +417,7 @@ az vm encryption show --subscription "<subscription-id>" \
 
 If the resource metadata and extension status disagree, verify the volumes inside the guest. On Windows, use `Get-BitLockerVolume` to inspect protection and encryption status. On Linux, use `lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS` to identify encrypted devices and `cryptsetup status <mapping>` for the active mapping. These guest checks establish the volume's encryption state, not whether Azure ADE originally configured it.
 
-Microsoft documentation: [Resource Graph Explorer](https://learn.microsoft.com/en-us/azure/governance/resource-graph/first-query-portal), [Defender for Cloud Resource Graph queries](https://learn.microsoft.com/en-us/azure/defender-for-cloud/resource-graph-samples), [Disk REST API](https://learn.microsoft.com/en-us/rest/api/compute/disks/get#encryptionsettingscollection).
+Microsoft documentation: [Resource Graph Explorer](https://learn.microsoft.com/en-us/azure/governance/resource-graph/first-query-portal), [Defender for Cloud Resource Graph queries](https://learn.microsoft.com/en-us/azure/defender-for-cloud/resource-graph-samples), [Disk REST API](https://learn.microsoft.com/en-us/rest/api/compute/disks/get#encryptionsettingscollection) and [ADE Key Vault and KEK configuration](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/disk-encryption-key-vault).
 
 ## Azure Disk Encryption is being retired
 
