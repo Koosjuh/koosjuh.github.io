@@ -119,9 +119,9 @@ Microsoft documentation: [Managed disk encryption options](https://learn.microso
 
 ## What does Encryption at host protect?
 
-![Azure VM disk encryption comparison: SSE, Encryption at host and ADE, showing encryption location and disk protection coverage](/images/posts/azure-vm-encryption-data-flow.png)
+![Azure virtual disk write flow showing the encryption locations for ADE, Encryption at host and SSE](/images/posts/azure-vm-encryption-data-flow.png)
 
-The infographic separates where encryption takes place from what it protects. Encryption at host and ADE cover the same four disk protection categories in Microsoft's [comparison](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-overview), but encrypt data at different locations.
+The diagram shows where each encryption mechanism operates along the virtual disk write path. The table below compares protection coverage, based on Microsoft's [disk encryption comparison](https://learn.microsoft.com/en-us/azure/virtual-machines/disk-encryption-overview).
 
 | Protection | SSE alone | Encryption at host | ADE |
 | --- | --- | --- | --- |
